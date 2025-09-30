@@ -1,0 +1,1646 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Family Care - แอปสุขภาพสำหรับครอบครัว</title>
+
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400;1,500&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400;1,500&display=swap');
+
+    :root {
+      --font-size: 16px;
+      --background: #ffffff;
+      --foreground: oklch(0.145 0 0);
+      --card: #ffffff;
+      --card-foreground: oklch(0.145 0 0);
+      --primary: #030213;
+      --secondary: #ececf0;
+      --muted: #ececf0;
+      --muted-foreground: #717182;
+      --accent: #e9ebef;
+      --accent-foreground: #030213;
+      --border: rgba(0,0,0,0.1);
+      --radius: 0.625rem;
+    }
+
+    body {
+      font-family: 'Nunito', 'Sarabun', 'Noto Sans Thai', system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      background: #f0f8ff;
+    }
+
+    .elderly-app {
+      --text-4xl: clamp(1.75rem, 4vw, 2.25rem);
+      --text-3xl: clamp(1.5rem, 3.5vw, 1.875rem);
+      --text-2xl: clamp(1.25rem, 3vw, 1.5rem);
+      --text-xl: clamp(1.125rem, 2.5vw, 1.25rem);
+      --text-base: clamp(1rem, 2.25vw, 1.125rem);
+      --wellness-bg: #f0f8ff;
+      --wellness-primary: #4a90e2;
+      --wellness-secondary: #81c784;
+      --wellness-accent: #fff3e0;
+      --wellness-success: #66bb6a;
+      --wellness-warning: #ffb74d;
+      --wellness-danger: #ef5350;
+    }
+
+    * { box-sizing: border-box; }
+    input, textarea, select { font-size: max(16px, 1rem) !important; border-radius: 8px; }
+    button { min-height: 44px; min-width: 44px; touch-action: manipulation; }
+    html, body { height: 100%; height: 100vh; height: 100dvh; }
+    #app { min-height: 100vh; min-height: 100dvh; }
+    .hidden { display: none !important; }
+    .animate-in { animation: slideInFromBottom 0.3s ease-out; }
+    @keyframes slideInFromBottom { from { transform: translateY(16px); opacity:0 } to { transform: translateY(0); opacity:1 } }
+  </style>
+</head>
+<body>
+  <div id="app" class="elderly-app">
+    <div class="w-full max-w-md mx-auto bg-white min-h-screen relative">
+      <div id="screen-container" class="w-full h-full overflow-y-auto"></div>
+    </div>
+  </div>
+
+  <!-- For Firebase Phone Auth reCAPTCHA -->
+  <div id="recaptcha-container" class="hidden"></div>
+
+  <script type="module">
+    // Firebase v11 (CDN)
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js';
+    import { getAnalytics } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-analytics.js';
+    import {
+      getAuth,
+      onAuthStateChanged,
+      signInWithPhoneNumber,
+      RecaptchaVerifier,
+      signOut,
+      updateProfile
+    } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js';
+    import {
+      getDatabase,
+      ref,
+      set,
+      get,
+      update,
+      onValue,
+      push,
+      query,
+      orderByChild,
+      equalTo
+    } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-database.js';
+
+    // Config (ตามที่ให้มา)
+    const firebaseConfig = {
+      apiKey: "AIzaSyCoGTpjtt1MPnUAl8xhxDVlwiDCMWK98Ts",
+      authDomain: "well-ness-676e8.firebaseapp.com",
+      databaseURL: "https://well-ness-676e8-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "well-ness-676e8",
+      storageBucket: "well-ness-676e8.firebasestorage.app",
+      messagingSenderId: "1062299336931",
+      appId: "1:1062299336931:web:e644c692ff98957b1c05d6",
+      measurementId: "G-WEFY2PM6L6"
+    };
+
+    // Init
+    const app = initializeApp(firebaseConfig);
+    const analytics = getAnalytics(app);
+    const auth = getAuth(app);
+    const db = getDatabase(app);
+
+    // Helpers
+    const normalizePhone = (phone) => {
+      if (!phone) return '';
+      let p = phone.replace(/\D/g, '');
+      if (p.startsWith('66')) return '+' + p;
+      if (p.startsWith('0')) return '+66' + p.slice(1);
+      if (!p.startsWith('+')) return '+' + p;
+      return p;
+    };
+    const chatId2 = (a, b) => [a, b].sort().join('_');
+    const pathUser = (uid) => `users/${uid}`;
+    const pathUsersByPhone = (phone) => `usersByPhone/${phone}`;
+    const pathExercise = (uid) => `users/${uid}/exerciseRecords`;
+    const pathFriends = (uid) => `users/${uid}/friends`;
+    const pathSettings = (uid) => `users/${uid}/settings`;
+    const pathChats = (chatId) => `chats/${chatId}/messages`;
+    const pathFamilyNotify = (elderUid) => `users/${elderUid}/signals/familyRemind`;
+
+    // Global State
+    let confirmationResultGlobal = null;
+    let exerciseTimer = null;
+
+    let appState = {
+      screen: 'login',           // login | verifyOtp | userSelection | home | exercise | exerciseSession | fatigueRating | family | individualChat | groupChat | health | settings | help | healthHistory
+      user: null,                // firebase user
+      profile: null,             // db profile
+      userMode: 'elderly',       // elderly | family (UI mode)
+      role: 'elderly',           // same as profile.role
+      // links
+      linkedElderlyUid: '',
+      linkedFamilyUids: [],
+      // settings
+      notificationSettings: {
+        elderlyExerciseReminder: true,
+        familyNotifyOnElderlyDone: true
+      },
+      // exercise
+      exerciseRecords: [],
+      currentExercise: null,
+      currentTime: 0,
+      isPlaying: false,
+      isCompleted: false,
+      showFatigueSelection: false,
+      exerciseData: null,
+      // health
+      healthView: 'main', // main | week | month
+      // chat
+      friends: [],
+      selectedContactId: '',
+      chats: {},
+      groupChatId: null,
+      // notifications
+      showNotification: false,
+      notificationType: 'exercise', // exercise | elderDone
+      showExerciseSuccess: false
+    };
+
+    // OTP recaptcha
+    const setupRecaptcha = () => {
+      if (!window.recaptchaVerifier) {
+        window.recaptchaVerifier = new RecaptchaVerifier(auth, 'recaptcha-container', { size: 'invisible' });
+      }
+    };
+
+    // Auth
+    onAuthStateChanged(auth, async (user) => {
+      appState.user = user || null;
+      if (user) {
+        await ensureUserProfile(user);
+        await hydrateData();
+        appState.screen = 'home';
+        render();
+        startRealtimeListeners();
+      } else {
+        appState.screen = 'login';
+        appState.profile = null;
+        appState.exerciseRecords = [];
+        appState.friends = [];
+        appState.chats = {};
+        render();
+      }
+    });
+
+    async function ensureUserProfile(user) {
+      const snap = await get(ref(db, pathUser(user.uid)));
+      let profile = snap.exists() ? snap.val() : null;
+      if (!profile) {
+        const name = user.displayName || 'ผู้ใช้ใหม่';
+        const phone = user.phoneNumber ? normalizePhone(user.phoneNumber) : '';
+        profile = { uid: user.uid, name, phone, role: 'elderly', linkedElderlyUid: '', linkedFamilyUids: [], createdAt: Date.now() };
+        await set(ref(db, pathUser(user.uid)), profile);
+        if (phone) await set(ref(db, pathUsersByPhone(phone)), { uid: user.uid });
+      } else {
+        if (profile.phone) await set(ref(db, pathUsersByPhone(profile.phone)), { uid: user.uid });
+      }
+      appState.profile = profile;
+      appState.role = profile.role || 'elderly';
+      appState.userMode = appState.role;
+    }
+
+    async function hydrateData() {
+      const uid = auth.currentUser.uid;
+      // settings
+      const setSnap = await get(ref(db, pathSettings(uid)));
+      if (setSnap.exists()) {
+        const s = setSnap.val();
+        appState.notificationSettings.elderlyExerciseReminder = !!s.elderlyExerciseReminder;
+        appState.notificationSettings.familyNotifyOnElderlyDone = !!s.familyNotifyOnElderlyDone;
+      } else {
+        if (appState.role === 'elderly') await set(ref(db, pathSettings(uid)), { elderlyExerciseReminder: true });
+        else await set(ref(db, pathSettings(uid)), { familyNotifyOnElderlyDone: true });
+      }
+      // exercise
+      const ex = await get(ref(db, pathExercise(uid)));
+      appState.exerciseRecords = ex.exists() ? Object.values(ex.val()).sort((a,b)=> (b.createdAt||0)-(a.createdAt||0)) : [];
+      // friends
+      const fr = await get(ref(db, pathFriends(uid)));
+      appState.friends = fr.exists() ? Object.values(fr.val()) : [];
+      // group chat namespace
+      appState.groupChatId = `group_${uid}`;
+    }
+
+    function startRealtimeListeners() {
+      const uid = auth.currentUser.uid;
+
+      // own exercise updates
+      onValue(ref(db, pathExercise(uid)), (snap) => {
+        if (!snap.exists()) { appState.exerciseRecords = []; return; }
+        appState.exerciseRecords = Object.values(snap.val()).sort((a,b)=> (b.createdAt||0)-(a.createdAt||0));
+        renderIfOn(['home','health','healthHistory']);
+      });
+
+      // friends updates
+      onValue(ref(db, pathFriends(uid)), (snap) => {
+        appState.friends = snap.exists() ? Object.values(snap.val()) : [];
+        renderIfOn(['family','individualChat','groupChat']);
+      });
+
+      // settings
+      onValue(ref(db, pathSettings(uid)), (snap) => {
+        if (!snap.exists()) return;
+        const s = snap.val();
+        if (appState.role === 'elderly') appState.notificationSettings.elderlyExerciseReminder = !!s.elderlyExerciseReminder;
+        else appState.notificationSettings.familyNotifyOnElderlyDone = !!s.familyNotifyOnElderlyDone;
+      });
+
+      // Family -> signal elderly reminder
+      if (appState.role === 'elderly') {
+        onValue(ref(db, pathFamilyNotify(uid)), (snap) => {
+          const v = snap.val();
+          if (!v) return;
+          if (appState.notificationSettings.elderlyExerciseReminder && v.triggerAt && (Date.now() - v.triggerAt < 60*60*1000)) {
+            appState.notificationType = 'exercise';
+            appState.showNotification = true;
+            render();
+          }
+        });
+      }
+
+      // Family side: show in-app notification when elderly finished
+      if (appState.role === 'family' && appState.profile?.linkedElderlyUid) {
+        const elderUid = appState.profile.linkedElderlyUid;
+        onValue(ref(db, pathExercise(elderUid)), (snap) => {
+          if (!snap.exists()) return;
+          const list = Object.values(snap.val()).sort((a,b)=> (b.createdAt||0)-(a.createdAt||0));
+          const latest = list[0];
+          if (latest && appState.notificationSettings.familyNotifyOnElderlyDone) {
+            appState.notificationType = 'elderDone';
+            appState.showNotification = true;
+            render();
+          }
+        });
+      }
+    }
+
+    function renderIfOn(screens) {
+      if (screens.includes(appState.screen)) render();
+    }
+
+    // OTP flow
+    function requestOTP(e) {
+      e?.preventDefault?.();
+      const firstName = document.getElementById('firstName').value.trim();
+      const lastName = document.getElementById('lastName').value.trim();
+      const phone = normalizePhone(document.getElementById('phone').value.trim());
+      const role = document.querySelector('input[name="role"]:checked')?.value || 'elderly';
+      if (!firstName || !lastName || !phone) { alert('กรุณากรอกชื่อ นามสกุล และเบอร์โทร'); return; }
+      setupRecaptcha();
+      signInWithPhoneNumber(auth, phone, window.recaptchaVerifier).then((res) => {
+        confirmationResultGlobal = res;
+        window.__pendingProfile = { firstName, lastName, phone, role };
+        appState.screen = 'verifyOtp';
+        render();
+      }).catch(err => alert('ส่ง OTP ไม่ได้: ' + (err?.message || '')));
+    }
+
+    async function verifyOTP(e) {
+      e?.preventDefault?.();
+      const code = document.getElementById('otpCode').value.trim();
+      if (!confirmationResultGlobal || !code) { alert('กรุณากรอกรหัส OTP'); return; }
+      try {
+        const cred = await confirmationResultGlobal.confirm(code);
+        const user = cred.user;
+        const p = window.__pendingProfile;
+        if (p) {
+          const fullName = `${p.firstName} ${p.lastName}`.trim();
+          await updateProfile(user, { displayName: fullName });
+          const uref = ref(db, pathUser(user.uid));
+          const usnap = await get(uref);
+          if (!usnap.exists()) {
+            const profile = {
+              uid: user.uid, name: fullName, phone: normalizePhone(p.phone),
+              role: p.role, linkedElderlyUid: '', linkedFamilyUids: [], createdAt: Date.now()
+            };
+            await set(uref, profile);
+            await set(ref(db, pathUsersByPhone(profile.phone)), { uid: user.uid });
+            if (p.role === 'elderly') await set(ref(db, pathSettings(user.uid)), { elderlyExerciseReminder: true });
+            else await set(ref(db, pathSettings(user.uid)), { familyNotifyOnElderlyDone: true });
+          }
+        }
+        window.__pendingProfile = null;
+        confirmationResultGlobal = null;
+        appState.screen = 'home';
+        render();
+      } catch (err) {
+        alert('รหัส OTP ไม่ถูกต้อง: ' + (err?.message || ''));
+      }
+    }
+
+    async function doLogout() {
+      await signOut(auth);
+      appState.screen = 'login';
+      render();
+    }
+
+    // Friends
+    async function addFriendByPhone() {
+      const phoneRaw = prompt('กรอกเบอร์โทรของเพื่อน/ครอบครัว (เช่น 0812345678)');
+      if (!phoneRaw) return;
+      const phone = normalizePhone(phoneRaw);
+      const mapSnap = await get(ref(db, pathUsersByPhone(phone)));
+      if (!mapSnap.exists()) { alert('ไม่พบผู้ใช้ที่ลงทะเบียนด้วยเบอร์นี้'); return; }
+      const otherUid = mapSnap.val().uid;
+      if (otherUid === auth.currentUser.uid) { alert('นี่คือเบอร์ของคุณเอง'); return; }
+      const otherSnap = await get(ref(db, pathUser(otherUid)));
+      if (!otherSnap.exists()) { alert('ไม่พบผู้ใช้ที่ลงทะเบียนด้วยเบอร์นี้'); return; }
+      const other = otherSnap.val();
+
+      await set(ref(db, `${pathFriends(auth.currentUser.uid)}/${otherUid}`), { uid: otherUid, name: other.name || 'ผู้ใช้', phone: other.phone || '' });
+      await set(ref(db, `${pathFriends(otherUid)}/${auth.currentUser.uid}`), { uid: auth.currentUser.uid, name: appState.profile?.name || 'ผู้ใช้', phone: appState.profile?.phone || '' });
+
+      // Link roles
+      if (appState.role === 'family' && other.role === 'elderly') {
+        await update(ref(db, pathUser(auth.currentUser.uid)), { linkedElderlyUid: otherUid });
+        appState.profile.linkedElderlyUid = otherUid;
+        alert('เชื่อมโยงคุณพ่อ/คุณแม่สำเร็จ');
+      }
+      if (appState.role === 'elderly' && other.role === 'family') {
+        const linked = new Set([...(appState.profile?.linkedFamilyUids || []), otherUid]);
+        await update(ref(db, pathUser(auth.currentUser.uid)), { linkedFamilyUids: Array.from(linked) });
+        appState.profile.linkedFamilyUids = Array.from(linked);
+        alert('เชื่อมโยงลูกหลานสำเร็จ');
+      }
+    }
+
+    // Chat
+    function openIndividualChat(uid) {
+      appState.selectedContactId = uid;
+      appState.screen = 'individualChat';
+      render();
+      subscribeChat(uid);
+    }
+    function subscribeChat(otherUid) {
+      const cid = chatId2(auth.currentUser.uid, otherUid);
+      onValue(ref(db, pathChats(cid)), (snap) => {
+        appState.chats[cid] = snap.exists() ? Object.values(snap.val()).sort((a,b)=> (a.createdAt||0)-(b.createdAt||0)) : [];
+        if (appState.screen === 'individualChat' && appState.selectedContactId === otherUid) render();
+      });
+    }
+    async function sendMessageTo(uid) {
+      const input = document.getElementById('messageInput');
+      const text = input?.value?.trim();
+      if (!text) return;
+      const cid = chatId2(auth.currentUser.uid, uid);
+      const msgRef = push(ref(db, pathChats(cid)));
+      await set(msgRef, { id: msgRef.key, from: auth.currentUser.uid, to: uid, text, createdAt: Date.now() });
+      input.value = '';
+    }
+    function openGroupChat() {
+      appState.screen = 'groupChat';
+      render();
+      const cid = `group_${auth.currentUser.uid}`;
+      onValue(ref(db, pathChats(cid)), (snap) => {
+        appState.chats[cid] = snap.exists() ? Object.values(snap.val()).sort((a,b)=> (a.createdAt||0)-(b.createdAt||0)) : [];
+        if (appState.screen === 'groupChat') render();
+      });
+    }
+    async function sendGroupMessage() {
+      const input = document.getElementById('groupMessageInput');
+      const text = input?.value?.trim();
+      if (!text) return;
+      const cid = `group_${auth.currentUser.uid}`;
+      const msgRef = push(ref(db, pathChats(cid)));
+      await set(msgRef, { id: msgRef.key, from: auth.currentUser.uid, text, createdAt: Date.now() });
+      input.value = '';
+    }
+
+    // Exercise
+    const exercises = [
+      { id: 'chair', title: 'ท่าออกกำลังกายด้วยการนั่งบนเก้าอี้', subtitle: '5-10 นาที', icon: '🪑', difficulty: 'ง่าย', color: '#81c784', duration: 5*60 },
+      { id: 'standing', title: 'ออกกำลังกายท่ายืน', subtitle: '10-15 นาที', icon: '🧍', difficulty: 'ปานกลาง', color: '#4a90e2', duration: 10*60 },
+      { id: 'stretching', title: 'การยืดคลายเส้น', subtitle: '5-10 นาที', icon: '🧘', difficulty: 'ง่าย', color: '#ff9800', duration: 5*60 },
+      { id: 'test', title: 'Test 10 วินาที', subtitle: 'ทดสอบระบบ', icon: '⏱️', difficulty: 'ทดสอบ', color: '#9c27b0', duration: 10 }
+    ];
+
+    function startExercise(exId) {
+      appState.currentExercise = exId;
+      appState.currentTime = 0;
+      appState.isPlaying = false;
+      appState.isCompleted = false;
+      appState.showFatigueSelection = false;
+      appState.exerciseData = null;
+      appState.screen = 'exerciseSession';
+      render();
+    }
+    function toggleExercise() {
+      if (appState.isCompleted) return;
+      appState.isPlaying = !appState.isPlaying;
+      if (appState.isPlaying) startExerciseTimer();
+      else clearInterval(exerciseTimer);
+      render();
+    }
+    function startExerciseTimer() {
+      clearInterval(exerciseTimer);
+      exerciseTimer = setInterval(() => {
+        const ex = exercises.find(e => e.id === appState.currentExercise);
+        if (!ex) return;
+        if (appState.currentTime + 1 >= ex.duration) {
+          appState.isPlaying = false;
+          appState.isCompleted = true;
+          appState.exerciseData = {
+            exerciseType: ex.title,
+            duration: Math.max(1, Math.floor(ex.duration / 60)),
+            difficulty: ex.difficulty
+          };
+          appState.showFatigueSelection = true;
+          appState.screen = 'fatigueRating';
+          clearInterval(exerciseTimer);
+          render();
+        } else {
+          appState.currentTime += 1;
+          render();
+        }
+      }, 1000);
+    }
+    function stopEarly() {
+      const ex = exercises.find(e => e.id === appState.currentExercise);
+      if (!ex || appState.currentTime <= 0) return;
+      appState.isPlaying = false;
+      appState.isCompleted = true;
+      appState.exerciseData = {
+        exerciseType: ex.title,
+        duration: Math.max(1, Math.floor(appState.currentTime / 60)),
+        difficulty: ex.difficulty
+      };
+      appState.showFatigueSelection = true;
+      appState.screen = 'fatigueRating';
+      clearInterval(exerciseTimer);
+      render();
+    }
+    function resetExercise() {
+      clearInterval(exerciseTimer);
+      appState.currentTime = 0;
+      appState.isPlaying = false;
+      appState.isCompleted = false;
+      appState.showFatigueSelection = false;
+      appState.exerciseData = null;
+      appState.currentExercise = null;
+      appState.screen = 'exercise';
+      render();
+    }
+    async function selectFatigue(level) {
+      if (!appState.exerciseData) return;
+      const recordRef = push(ref(db, pathExercise(auth.currentUser.uid)));
+      const record = {
+        id: recordRef.key,
+        date: new Date().toISOString().split('T')[0],
+        exerciseType: appState.exerciseData.exerciseType,
+        duration: appState.exerciseData.duration,
+        completed: true,
+        difficulty: appState.exerciseData.difficulty,
+        fatigueLevel: level,
+        createdAt: Date.now()
+      };
+      await set(recordRef, record);
+
+      // Reset states
+      appState.showExerciseSuccess = true;
+      appState.showFatigueSelection = false;
+      appState.currentTime = 0;
+      appState.isPlaying = false;
+      appState.isCompleted = false;
+      appState.exerciseData = null;
+      appState.currentExercise = null;
+      appState.screen = 'home';
+      render();
+      setTimeout(() => { appState.showExerciseSuccess = false; render(); }, 3000);
+    }
+
+    // Notifications
+    function showNotificationModal(type) {
+      appState.notificationType = type;
+      appState.showNotification = true;
+      render();
+    }
+    function closeNotification() {
+      appState.showNotification = false;
+      render();
+    }
+    function startNotification() {
+      appState.showNotification = false;
+      if (appState.userMode === 'elderly' && appState.notificationType === 'exercise') {
+        appState.screen = 'exercise';
+        render();
+      }
+    }
+    async function sendReminderToElderly() {
+      if (appState.role !== 'family' || !appState.profile?.linkedElderlyUid) {
+        alert('กรุณาเชื่อมโยงกับผู้สูงอายุก่อน');
+        return;
+      }
+      await set(ref(db, pathFamilyNotify(appState.profile.linkedElderlyUid)), {
+        triggerAt: Date.now(),
+        fromUid: auth.currentUser.uid
+      });
+      alert('ส่งแจ้งเตือนไปยังคุณพ่อ/คุณแม่แล้ว');
+    }
+
+    // Settings toggles
+    async function toggleElderlyExerciseReminder(enabled) {
+      await update(ref(db, pathSettings(auth.currentUser.uid)), { elderlyExerciseReminder: !!enabled });
+    }
+    async function toggleFamilyNotifyOnDone(enabled) {
+      await update(ref(db, pathSettings(auth.currentUser.uid)), { familyNotifyOnElderlyDone: !!enabled });
+    }
+
+    // Health helpers
+    function getWeeklyExerciseCount(records) {
+      const oneWeekAgo = new Date();
+      oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
+      return (records || []).filter(r => new Date(r.date) >= oneWeekAgo && r.completed).length;
+    }
+    function getAverageFatigue(records, limit = 5) {
+      const recent = (records || []).filter(r => r.completed && r.fatigueLevel).slice(0, limit);
+      if (!recent.length) return null;
+      const total = recent.reduce((s, r) => s + (r.fatigueLevel || 0), 0);
+      return Math.round((total / recent.length) * 10) / 10;
+    }
+    function getExerciseRecommendation(fatigue) {
+      if (!fatigue) return 'แนะนำ: เริ่มออกกำลังกายเบาๆ';
+      if (fatigue <= 2) return 'แนะนำ: ออกกำลังกาย 5-6 วัน/สัปดาห์';
+      if (fatigue <= 3) return 'แนะนำ: ออกกำลังกาย 4-5 วัน/สัปดาห์';
+      if (fatigue <= 4) return 'แนะนำ: ออกกำลังกาย 2-3 วัน/สัปดาห์';
+      return 'แนะนำ: พักผ่อนเพิ่มเติม ออกกำลังกายเบาๆ 1-2 วัน/สัปดาห์';
+    }
+    function formatThaiDate(iso) {
+      try { return new Date(iso).toLocaleDateString('th-TH', { day:'numeric', month:'short', year:'numeric' }); } catch { return iso; }
+    }
+    function formatTime(sec) {
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${m.toString().padStart(2,'0')}:${s.toString().padStart(2,'0')}`;
+    }
+
+    // Navigation helpers
+    function goto(screen) { appState.screen = screen; render(); }
+    function setMode(mode) { appState.userMode = mode; appState.screen = 'home'; render(); }
+    function setHealthView(view) {
+      appState.healthView = view;
+      if (view === 'week') renderAsync(Screens.healthWeek);
+      else if (view === 'month') renderAsync(Screens.healthMonth);
+      else render();
+    }
+
+    // Screens
+    const Screens = {
+      login: () => `
+        <div class="min-h-screen bg-gradient-to-br from-[#f0f8ff] via-[#e8f5e8] to-[#fff3e0] p-6 flex flex-col">
+          <div class="text-center pt-10 pb-6">
+            <div class="w-16 h-16 mx-auto mb-4 bg-gradient-to-br from-[#4a90e2] to-[#81c784] rounded-full flex items-center justify-center shadow-lg">💗</div>
+            <h1 class="text-4xl font-bold text-[#333]">Family Care</h1>
+            <p class="text-lg text-[#666] mt-1">แอปสุขภาพสำหรับครอบครัว</p>
+          </div>
+
+          <div class="bg-white rounded-3xl p-6 shadow-lg max-w-md w-full mx-auto">
+            <h2 class="text-2xl font-semibold text-[#333] mb-4">เข้าสู่ระบบด้วยเบอร์โทร</h2>
+            <form onsubmit="return false;">
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-sm text-[#666] mb-1">ชื่อ</label>
+                  <input id="firstName" type="text" class="w-full px-4 py-3 bg-[#f8f9fa] rounded-xl border border-gray-200 focus:border-[#4a90e2] outline-none" placeholder="เช่น Tiger" />
+                </div>
+                <div>
+                  <label class="block text-sm text-[#666] mb-1">นามสกุล</label>
+                  <input id="lastName" type="text" class="w-full px-4 py-3 bg-[#f8f9fa] rounded-xl border border-gray-200 focus:border-[#4a90e2] outline-none" placeholder="เช่น Phongphaya" />
+                </div>
+              </div>
+
+              <div class="mt-3">
+                <label class="block text-sm text-[#666] mb-1">เบอร์โทร</label>
+                <input id="phone" type="tel" inputmode="tel" class="w-full px-4 py-3 bg-[#f8f9fa] rounded-xl border border-gray-200 focus:border-[#4a90e2] outline-none" placeholder="เช่น 0929695817" />
+                <p class="text-xs text-[#999] mt-1">ระบบจะส่ง OTP เพื่อยืนยัน</p>
+              </div>
+
+              <div class="mt-4">
+                <p class="text-sm text-[#666] mb-2">เลือกโหมดการใช้งาน</p>
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="flex items-center gap-2 p-3 rounded-xl border border-gray-200 cursor-pointer">
+                    <input type="radio" name="role" value="elderly" checked />
+                    <span class="text-[#333]">ผู้สูงอายุ</span>
+                  </label>
+                  <label class="flex items-center gap-2 p-3 rounded-xl border border-gray-200 cursor-pointer">
+                    <input type="radio" name="role" value="family" />
+                    <span class="text-[#333]">ลูกหลาน</span>
+                  </label>
+                </div>
+              </div>
+
+              <button onclick="requestOTP(event)" class="mt-5 w-full bg-[#4a90e2] text-white rounded-2xl py-4 text-lg font-semibold shadow-lg active:scale-95 transition-transform">
+                ส่งรหัส OTP
+              </button>
+            </form>
+          </div>
+        </div>
+      `,
+
+      verifyOtp: () => `
+        <div class="min-h-screen bg-[#f0f8ff] p-6 flex flex-col">
+          <div class="text-center pt-12 pb-6">
+            <h1 class="text-3xl font-bold text-[#333]">ยืนยันรหัส OTP</h1>
+            <p class="text-lg text-[#666] mt-1">เราได้ส่งรหัสไปยังเบอร์ของคุณแล้ว</p>
+          </div>
+
+          <div class="bg-white rounded-3xl p-6 shadow-lg max-w-md w-full mx-auto">
+            <label class="block text-sm text-[#666] mb-1">รหัส OTP</label>
+            <input id="otpCode" type="text" inputmode="numeric" class="w-full px-4 py-3 bg-[#f8f9fa] rounded-xl border border-gray-200 focus:border-[#4a90e2] outline-none tracking-widest text-center text-2xl" placeholder="------" />
+            <button onclick="verifyOTP(event)" class="mt-5 w-full bg-[#81c784] text-white rounded-2xl py-4 text-lg font-semibold shadow-lg active:scale-95 transition-transform">ยืนยัน</button>
+            <button onclick="goto('login')" class="mt-2 w-full bg-white text-[#333] border-2 border-[#e0e0e0] rounded-2xl py-3 text-base font-semibold active:scale-95">ย้อนกลับ</button>
+          </div>
+        </div>
+      `,
+
+      userSelection: () => `
+        <div class="min-h-screen bg-gradient-to-br from-[#f0f8ff] via-[#e8f5e8] to-[#fff3e0] p-4 sm:p-6 flex flex-col overflow-hidden">
+          <div class="text-center mb-8 sm:mb-12 pt-12 sm:pt-20">
+            <h1 class="text-5xl sm:text-6xl font-bold text-[#333] mb-3 sm:mb-4 leading-tight tracking-wide">Family Care</h1>
+            <p class="text-lg sm:text-2xl text-[#666]">แอปสุขภาพสำหรับครอบครัว</p>
+          </div>
+
+          <div class="text-center mb-6 sm:mb-8">
+            <h2 class="text-2xl sm:text-3xl font-semibold text-[#333] mb-2 leading-tight">เลือกการใช้งาน</h2>
+            <p class="text-lg sm:text-xl text-[#666]">คุณเป็นใครในครอบครัว?</p>
+          </div>
+
+          <div class="flex-1 flex flex-col gap-6 sm:gap-8 max-w-sm sm:max-w-md mx-auto w-full">
+            <button onclick="setMode('elderly')" class="bg-white rounded-3xl p-6 sm:p-8 shadow-xl border-2 border-[#e0e0e0] hover:border-[#4a90e2] hover:shadow-2xl transition-all duration-300 active:scale-95 min-touch-target">
+              <div class="text-center">
+                <div class="w-20 h-20 sm:w-24 sm:h-24 bg-gradient-to-br from-[#4a90e2] to-[#81c784] rounded-full flex items-center justify-center mx-auto mb-4 sm:mb-6">👴</div>
+                <h3 class="text-2xl sm:text-3xl font-semibold text-[#333] mb-3 leading-tight">ผู้สูงอายุ</h3>
+                <p class="text-lg sm:text-xl text-[#666] leading-relaxed">ใช้งานง่าย ตัวอักษรใหญ่</p>
+              </div>
+            </button>
+
+            <button onclick="setMode('family')" class="bg-white rounded-3xl p-6 sm:p-8 shadow-xl border-2 border-[#e0e0e0] hover:border-[#81c784] hover:shadow-2xl transition-all duration-300 active:scale-95 min-touch-target">
+              <div class="text-center">
+                <div class="w-20 h-20 sm:w-24 sm:h-24 bg-gradient-to-br from-[#81c784] to-[#ff9800] rounded-full flex items-center justify-center mx-auto mb-4 sm:mb-6">👨‍👩‍👧‍👦</div>
+                <h3 class="text-2xl sm:text-3xl font-semibold text-[#333] mb-3 leading-tight">ลูกหลาน</h3>
+                <p class="text-lg sm:text-xl text-[#666] leading-relaxed">ดูแลสุขภาพพ่อแม่ ติดตามและให้กำลังใจ</p>
+              </div>
+            </button>
+          </div>
+
+          <div class="mt-6 sm:mt-8 text-center px-2"><p class="text-base sm:text-lg text-[#666]">สามารถเปลี่ยนโหมดได้ในหน้าตั้งค่า</p></div>
+        </div>
+      `,
+
+      home: () => {
+        const isElderly = appState.userMode === 'elderly';
+        if (isElderly) {
+          return `
+            <div class="min-h-screen bg-[#f0f8ff] flex flex-col">
+              <div class="flex items-center justify-between p-4 pt-6">
+                <div></div>
+                <button onclick="doLogout()" class="text-sm text-[#666] underline">ออกจากระบบ</button>
+              </div>
+              <div class="flex-1 p-6 pb-32">
+                <div class="text-center mb-8 pt-2">
+                  <div class="w-16 h-16 mx-auto mb-4 bg-gradient-to-br from-[#4a90e2] to-[#81c784] rounded-full flex items-center justify-center shadow-lg">💗</div>
+                  <h1 class="text-4xl font-semibold text-[#333] mb-2">Family Care</h1>
+                  <p class="text-xl text-[#666]">${appState.profile?.name || ''}</p>
+                </div>
+
+                <div class="flex-1 flex flex-col gap-6 max-w-md mx-auto w-full">
+                  <button onclick="goto('exercise')" class="bg-white rounded-3xl p-8 shadow-lg border-2 border-[#e0e0e0] hover:border-[#4a90e2] active:scale-95">
+                    <div class="flex items-center gap-6">
+                      <div class="w-20 h-20 bg-gradient-to-br from-[#81c784] to-[#66bb6a] rounded-full flex items-center justify-center shadow-lg">🏃</div>
+                      <div class="text-left">
+                        <h2 class="text-3xl font-semibold text-[#333]">ออกกำลังกาย</h2>
+                        <p class="text-xl text-[#666] mt-1">เริ่มต้นวันใหม่ด้วยการเคลื่อนไหว</p>
+                      </div>
+                    </div>
+                  </button>
+
+                  <button onclick="goto('health')" class="bg-white rounded-3xl p-8 shadow-lg border-2 border-[#e0e0e0] hover:border-[#4a90e2] active:scale-95">
+                    <div class="flex items-center gap-6">
+                      <div class="w-20 h-20 bg-gradient-to-br from-[#4a90e2] to-[#3f7bd9] rounded-full flex items-center justify-center shadow-lg">🩺</div>
+                      <div class="text-left">
+                        <h2 class="text-3xl font-semibold text-[#333]">บันทึกสุขภาพ</h2>
+                        <p class="text-xl text-[#666] mt-1">ตรวจสอบและดูสรุป</p>
+                      </div>
+                    </div>
+                  </button>
+
+                  <button onclick="goto('family')" class="bg-white rounded-3xl p-8 shadow-lg border-2 border-[#e0e0e0] hover:border-[#4a90e2] active:scale-95">
+                    <div class="flex items-center gap-6">
+                      <div class="w-20 h-20 bg-gradient-to-br from-[#ff9800] to-[#f57c00] rounded-full flex items-center justify-center shadow-lg">💬</div>
+                      <div class="text-left">
+                        <h2 class="text-3xl font-semibold text-[#333]">ติดต่อครอบครัว</h2>
+                        <p class="text-xl text-[#666] mt-1">ส่งข้อความหาลูกหลาน</p>
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+              ${renderBottomNavigation('home')}
+            </div>
+          `;
+        } else {
+          return `
+            <div class="min-h-screen bg-[#f0f8ff] flex flex-col">
+              <div class="flex items-center justify-between p-4 pt-6">
+                <div></div>
+                <button onclick="doLogout()" class="text-sm text-[#666] underline">ออกจากระบบ</button>
+              </div>
+              <div class="flex-1 p-4 pb-32">
+                <div class="text-center mb-6 pt-4">
+                  <div class="w-16 h-16 mx-auto mb-3 bg-gradient-to-br from-[#4a90e2] to-[#81c784] rounded-full flex items-center justify-center shadow-lg">💗</div>
+                  <h1 class="text-2xl font-semibold text-[#333] mb-1">Family Care</h1>
+                  <p class="text-lg text-[#666]">${appState.profile?.name || ''}</p>
+                </div>
+
+                <div class="space-y-3">
+                  <button onclick="sendReminderToElderly()" class="w-full bg-[#4a90e2] text-white rounded-2xl p-4 flex items-center gap-4 shadow-lg active:scale-95">
+                    <div class="w-12 h-12 bg-white/20 rounded-full flex items-center justify-center">🔔</div>
+                    <div class="text-left">
+                      <h3 class="text-lg font-semibold">แจ้งเตือนคุณพ่อ</h3>
+                      <p class="text-sm opacity-90">เตือนให้ออกกำลังกาย (เฉพาะผู้สูงอายุที่เชื่อมโยง)</p>
+                    </div>
+                  </button>
+
+                  <div class="grid grid-cols-2 gap-3">
+                    <button onclick="goto('family')" class="bg-white border-2 border-[#e0e0e0] rounded-2xl p-4 flex flex-col items-center gap-2 shadow-sm active:scale-95">💬 <span class="text-sm font-semibold text-[#333]">แชทครอบครัว</span></button>
+                    <button onclick="goto('health')" class="bg-white border-2 border-[#e0e0e0] rounded-2xl p-4 flex flex-col items-center gap-2 shadow-sm active:scale-95">📅 <span class="text-sm font-semibold text-[#333]">ดูประวัติสุขภาพ</span></button>
+                  </div>
+                </div>
+
+                <div class="mt-4 bg-[#fff3e0] border border-[#ffb74d] rounded-2xl p-4">
+                  <div class="flex items-center gap-3">
+                    <div>⚠️</div>
+                    <div>
+                      <p class="text-sm font-semibold text-[#333]">คำแนะนำ</p>
+                      <p class="text-sm text-[#666]">เพิ่มเพื่อนด้วยเบอร์โทร และเชื่อมโยงกับผู้สูงอายุเพื่อรับการแจ้งเตือน</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              ${renderBottomNavigation('home')}
+            </div>
+          `;
+        }
+      },
+
+      exercise: () => `
+        <div class="min-h-screen bg-[#f0f8ff] p-6 flex flex-col">
+          <div class="flex items-center gap-4 mb-8 pt-8">
+            <button onclick="goto('home')" class="w-12 h-12 bg-white rounded-full flex items-center justify-center shadow-lg">⬅️</button>
+            <h1 class="text-3xl font-semibold text-[#333]">ออกกำลังกาย</h1>
+          </div>
+
+          <div class="flex-1">
+            <h2 class="text-2xl font-semibold text-[#333] mb-6">เลือกประเภทการออกกำลังกาย</h2>
+            <div class="space-y-4">
+              ${exercises.map(ex => `
+                <button onclick="startExercise('${ex.id}')" class="w-full bg-white rounded-3xl p-6 shadow-lg border-2 border-[#e0e0e0] hover:border-[#4a90e2] active:scale-95">
+                  <div class="flex items-center gap-6">
+                    <div class="w-20 h-20 rounded-3xl flex items-center justify-center" style="background-color: ${ex.color}20; color: ${ex.color}">
+                      <span class="text-4xl">${ex.icon}</span>
+                    </div>
+                    <div class="text-left flex-1">
+                      <h3 class="text-2xl font-semibold text-[#333] mb-1">${ex.title}</h3>
+                      <p class="text-lg text-[#666]">${ex.subtitle}</p>
+                    </div>
+                  </div>
+                </button>
+              `).join('')}
+            </div>
+
+            <div class="mt-8 bg-gradient-to-r from-[#81c784] to-[#4a90e2] rounded-3xl p-6 text-white text-center">
+              <div class="text-4xl mb-3">💪</div>
+              <h3 class="text-2xl font-semibold mb-2">เริ่มต้นวันใหม่ด้วยการออกกำลังกาย</h3>
+              <p class="text-lg opacity-90">การเคลื่อนไหวเพียงเล็กน้อยก็ดีต่อสุขภาพแล้ว</p>
+            </div>
+          </div>
+        </div>
+      `,
+
+      exerciseSession: () => {
+        const ex = exercises.find(e => e.id === appState.currentExercise);
+        const progress = ex ? Math.min(100, (appState.currentTime / ex.duration) * 100) : 0;
+        return `
+          <div class="min-h-screen bg-[#f0f8ff] p-6 flex flex-col">
+            <div class="flex items-center gap-4 mb-8 pt-8">
+              <button onclick="resetExercise()" class="w-12 h-12 bg-white rounded-full flex items-center justify-center shadow-lg">⬅️</button>
+              <h1 class="text-3xl font-semibold text-[#333]">${ex?.title || ''}</h1>
+            </div>
+
+            ${appState.isCompleted && !appState.showFatigueSelection ? `
+              <div class="bg-[#81c784] text-white rounded-3xl p-6 mb-6 text-center">
+                ✅
+                <h2 class="text-2xl font-semibold mb-2">เยี่ยมมาก! ออกกำลังกายครบแล้ว</h2>
+                <p class="text-lg opacity-90">กรุณาเลือกระดับความเหนื่อย</p>
+              </div>
+            ` : ''}
+
+            <div class="bg-black rounded-3xl mb-8 relative overflow-hidden" style="aspect-ratio: 16/9;">
+              <div class="absolute inset-0 bg-gradient-to-br from-gray-800 to-gray-900 flex items-center justify-center">
+                <div class="text-center">
+                  <div class="mb-4 text-white flex justify-center"><span class="text-6xl">${ex?.icon || ''}</span></div>
+                  <h3 class="text-2xl text-white mb-2">${ex?.id === 'test' ? 'ทดสอบระบบการบันทึก' : 'วิดีโอแนะนำการออกกำลังกาย'}</h3>
+                  <p class="text-lg text-gray-300">${ex?.subtitle || ''}</p>
+                  <div class="mt-6">
+                    <div class="text-4xl font-bold text-white mb-2">${formatTime(appState.currentTime)} / ${formatTime(ex?.duration || 0)}</div>
+                    <div class="w-64 h-3 bg-gray-600 rounded-full mx-auto overflow-hidden">
+                      <div class="h-full bg-[#81c784] transition-all duration-1000 ease-out" style="width: ${progress}%"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/70 to-transparent p-6">
+                <div class="flex items-center justify-center gap-6">
+                  <button onclick="toggleExercise()" ${appState.isCompleted ? 'disabled' : ''} class="w-16 h-16 bg-white rounded-full flex items-center justify-center shadow-lg disabled:opacity-50">
+                    ${appState.isPlaying ? '⏸️' : '▶️'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="bg-white rounded-3xl p-6 shadow-lg mb-6">
+              <h3 class="text-2xl font-semibold text-[#333] mb-4">รายละเอียดการออกกำลังกาย</h3>
+              <div class="space-y-4">
+                <div class="flex items-center gap-4">
+                  <div class="w-8 h-8 bg-[#81c784] rounded-full flex items-center justify-center">⏱</div>
+                  <div>
+                    <p class="text-xl font-semibold text-[#333]">ระยะเวลา</p>
+                    <p class="text-lg text-[#666]">${ex?.id === 'test' ? `${ex.duration} วินาที` : `${Math.floor((ex?.duration||0)/60)} นาที`}</p>
+                  </div>
+                </div>
+                <div class="flex items-center gap-4">
+                  <div class="w-8 h-8 bg-[#ff9800] rounded-full flex items-center justify-center">📊</div>
+                  <div>
+                    <p class="text-xl font-semibold text-[#333]">ความคืบหน้า</p>
+                    <p class="text-lg text-[#666]">${Math.round(progress)}% เสร็จสิ้น</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="mt-auto space-y-4">
+              ${!appState.isCompleted ? `
+                <button onclick="toggleExercise()" class="w-full bg-[#81c784] text-white rounded-3xl py-6 text-2xl font-semibold shadow-lg active:scale-95 text-center">
+                  ${appState.isPlaying ? 'หยุดชั่วคราว' : 'เริ่มออกกำลังกาย'}
+                </button>
+                ${((ex?.id === 'test' && appState.currentTime > 2) || (ex?.id !== 'test' && appState.currentTime > 60)) ? `
+                  <button onclick="stopEarly()" class="w-full bg-[#ff9800] text-white rounded-3xl py-6 text-2xl font-semibold shadow-lg active:scale-95 text-center">เสร็จสิ้นการออกกำลังกาย</button>
+                ` : ''}
+                <button onclick="resetExercise()" class="w-full bg-white text-[#333] border-2 border-[#e0e0e0] rounded-3xl py-6 text-2xl font-semibold shadow-lg active:scale-95 text-center">เริ่มใหม่</button>
+              ` : `
+                <button onclick="resetExercise()" class="w-full bg-[#4a90e2] text-white rounded-3xl py-6 text-2xl font-semibold shadow-lg active:scale-95 text-center">ออกกำลังกายท่าอื่น</button>
+              `}
+              <button onclick="resetExercise()" class="w-full bg-white text-[#333] border-2 border-[#e0e0e0] rounded-3xl py-6 text-2xl font-semibold shadow-lg active:scale-95 text-center">เลือกท่าออกกำลังกายอื่น</button>
+            </div>
+          </div>
+        `;
+      },
+
+      fatigueRating: () => `
+        <div class="min-h-screen bg-[#f0f8ff] p-6 flex flex-col">
+          <div class="flex items-center gap-4 mb-8 pt-8">
+            <div class="w-12 h-12"></div>
+            <h1 class="text-3xl font-semibold text-[#333]">ระดับความเหนื่อย</h1>
+          </div>
+
+          <div class="bg-[#81c784] text-white rounded-3xl p-6 mb-8 text-center">
+            ✅
+            <h2 class="text-2xl font-semibold mb-2">เยี่ยมมาก! ออกกำลังกายเสร็จแล้ว</h2>
+            <p class="text-lg opacity-90">ใช้เวลา ${appState.exerciseData?.duration} นาที</p>
+          </div>
+
+          <div class="bg-white rounded-3xl p-6 shadow-lg mb-8">
+            <h3 class="text-2xl font-semibold text-[#333] mb-4 text-center">คุณรู้สึกเหนื่อยแค่ไหนหลังออกกำลังกาย?</h3>
+            <p class="text-lg text-[#666] mb-6 text-center">กรุณาเลือกระดับความเหนื่อยของคุณ</p>
+            <div class="space-y-3">
+              ${[1,2,3,4,5].map(level => `
+                <button onclick="selectFatigue(${level})" class="w-full bg-[#f8f9fa] hover:bg-[#e9ecef] border-2 border-[#e0e0e0] hover:border-[#4a90e2] rounded-2xl p-4 active:scale-95">
+                  <div class="flex items-center gap-4">
+                    <div class="w-16 h-16 bg-gradient-to-br from-[#4a90e2] to-[#81c784] rounded-full flex items-center justify-center text-white text-2xl font-bold">${level}</div>
+                    <div class="text-left flex-1">
+                      <p class="text-xl font-semibold text-[#333]">
+                        ระดับ ${level} - ${level===1?'เหนื่อยน้อยมาก (สดชื่น)':level===2?'เหนื่อยเล็กน้อย':level===3?'เหนื่อยปานกลาง':level===4?'เหนื่อยมาก':'เหนื่อยมากที่สุด (หอบหายใจ)'}
+                      </p>
+                      <p class="text-base text-[#666]">
+                        ${level===1?'รู้สึกดี พร้อมทำกิจกรรมต่อ':level===2?'เหนื่อยเล็กน้อย แต่ยังสบาย':level===3?'เหนื่อยพอควร หายใจหนักเล็กน้อย':level===4?'เหนื่อยมาก หายใจหนัก':'เหนื่อยมากที่สุด ต้องพักผ่อน'}
+                      </p>
+                    </div>
+                  </div>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      `,
+
+      family: () => `
+        <div class="min-h-screen bg-[#f0f8ff] flex flex-col">
+          <div class="bg-white p-4 shadow-sm sticky top-0 z-10">
+            <div class="flex items-center gap-4">
+              <button onclick="goto('home')" class="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center">⬅️</button>
+              <div>
+                <h1 class="text-2xl font-semibold text-[#333]">แชทครอบครัว</h1>
+                <p class="text-base text-[#666]">เพิ่มเพื่อนด้วยเบอร์โทรเพื่อเริ่มแชท</p>
+              </div>
+              <div class="ml-auto">
+                <button onclick="addFriendByPhone()" class="px-3 py-2 bg-[#4a90e2] text-white rounded-xl text-sm">+ เพิ่มเพื่อน</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="p-4 flex-1">
+            <div class="space-y-2">
+              ${(appState.friends || []).map(m => `
+                <button onclick="openIndividualChat('${m.uid}')" class="w-full bg-white rounded-2xl p-4 shadow-sm hover:shadow-md active:scale-98 flex items-center gap-4">
+                  <div class="w-16 h-16 bg-gradient-to-br from-[#4a90e2] to-[#81c784] rounded-full flex items-center justify-center text-2xl shadow-lg">👤</div>
+                  <div class="flex-1 text-left min-w-0">
+                    <div class="flex items-center justify-between mb-1">
+                      <h3 class="text-xl font-semibold text-[#333] truncate">${m.name || 'ผู้ใช้'}</h3>
+                    </div>
+                    <p class="text-base text-[#666] truncate leading-relaxed">${m.phone || ''}</p>
+                  </div>
+                </button>
+              `).join('')}
+              ${(appState.friends || []).length === 0 ? `<div class="text-center text-[#666] py-6">ยังไม่มีรายชื่อ แต่อยู่ใกล้กันเสมอด้วยการแชท 💬</div>` : ''}
+            </div>
+
+            <div class="mt-6 space-y-3">
+              <button onclick="openGroupChat()" class="w-full bg-[#ff9800] text-white py-4 rounded-2xl font-semibold flex items-center justify-center gap-3 shadow-lg active:scale-95">
+                💬 แชทกลุ่มครอบครัวของฉัน
+              </button>
+            </div>
+          </div>
+          ${renderBottomNavigation('family')}
+        </div>
+      `,
+
+      individualChat: () => {
+        const other = (appState.friends || []).find(f => f.uid === appState.selectedContactId);
+        const cid = chatId2(auth.currentUser.uid, appState.selectedContactId);
+        const msgs = appState.chats[cid] || [];
+        return `
+          <div class="min-h-screen bg-[#f0f8ff] flex flex-col">
+            <div class="bg-white p-4 shadow-lg sticky top-0 z-10">
+              <div class="flex items-center gap-4">
+                <button onclick="goto('family')" class="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center active:scale-95">⬅️</button>
+                <div class="flex items-center gap-3 flex-1">
+                  <div class="w-14 h-14 bg-gradient-to-br from-[#4a90e2] to-[#81c784] rounded-full flex items-center justify-center text-2xl shadow-lg">👤</div>
+                  <div>
+                    <h1 class="text-xl font-semibold text-[#333]">${other?.name || 'ผู้ใช้'}</h1>
+                    <p class="text-base text-[#666]">${other?.phone || ''}</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex-1 p-4 overflow-y-auto" style="height: calc(100vh - 240px);">
+              <div class="space-y-4 pb-4">
+                ${msgs.map(m => `
+                  <div class="flex ${m.from === auth.currentUser.uid ? 'justify-end' : 'justify-start'}">
+                    <div class="max-w-[80%] px-5 py-3 rounded-2xl shadow-sm ${m.from === auth.currentUser.uid ? 'bg-[#4a90e2] text-white rounded-br-sm' : 'bg-white text-[#333] rounded-bl-sm border border-gray-100'}">
+                      <p class="text-lg leading-relaxed">${m.text}</p>
+                      <p class="text-xs mt-2 ${m.from === auth.currentUser.uid ? 'text-blue-100' : 'text-[#999]'}">${new Date(m.createdAt).toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit'})}</p>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="p-4 bg-white border-t border-gray-100">
+              <div class="bg-[#f8f9fa] rounded-2xl p-3 border border-gray-200">
+                <div class="flex items-center gap-3">
+                  <input type="text" id="messageInput" placeholder="พิมพ์ข้อความ..." class="flex-1 px-4 py-3 text-lg bg-white rounded-xl border border-gray-200 focus:border-[#4a90e2] outline-none" />
+                  <button onclick="sendMessageTo('${other?.uid || ''}')" class="w-14 h-14 bg-[#4a90e2] rounded-full flex items-center justify-center active:scale-95 shadow-lg">
+                    ➤
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      },
+
+      groupChat: () => {
+        const cid = `group_${auth.currentUser.uid}`;
+        const msgs = appState.chats[cid] || [];
+        return `
+          <div class="min-h-screen bg-[#f0f8ff] flex flex-col">
+            <div class="bg-white p-4 shadow-lg sticky top-0 z-10">
+              <div class="flex items-center gap-4">
+                <button onclick="goto('family')" class="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center">⬅️</button>
+                <div class="flex-1">
+                  <h1 class="text-2xl font-semibold text-[#333]">แชทกลุ่มครอบครัว</h1>
+                  <p class="text-base text-[#666]">สมาชิก: ${appState.friends.length + 1} คน (รวมคุณ)</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex-1 p-4 overflow-y-auto">
+              <div class="space-y-4 pb-4">
+                ${msgs.map(m => `
+                  <div class="flex ${m.from === auth.currentUser.uid ? 'justify-end' : 'justify-start'}">
+                    <div class="max-w-[80%] px-5 py-3 rounded-2xl shadow-sm ${m.from === auth.currentUser.uid ? 'bg-[#4a90e2] text-white rounded-br-sm' : 'bg-white text-[#333] rounded-bl-sm border border-gray-100'}">
+                      <p class="text-lg leading-relaxed">${m.text}</p>
+                      <p class="text-xs mt-2 ${m.from === auth.currentUser.uid ? 'text-blue-100' : 'text-[#999]'}">${new Date(m.createdAt).toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit'})}</p>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="p-4 bg-white border-t border-gray-100">
+              <div class="bg-[#f8f9fa] rounded-2xl p-3 border border-gray-200">
+                <div class="flex items-center gap-3">
+                  <input type="text" id="groupMessageInput" placeholder="พิมพ์ข้อความ..." class="flex-1 px-4 py-3 text-lg bg-white rounded-xl border border-gray-200 focus:border-[#4a90e2] outline-none" />
+                  <button onclick="sendGroupMessage()" class="w-14 h-14 bg-[#4a90e2] rounded-full flex items-center justify-center active:scale-95 shadow-lg">
+                    ➤
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      },
+
+      health: () => `
+        <div class="min-h-screen bg-[#f0f8ff] p-6 flex flex-col">
+          <div class="flex items-center gap-4 mb-8 pt-8">
+            <button onclick="goto('home')" class="w-12 h-12 bg-white rounded-full flex items-center justify-center shadow-lg">⬅️</button>
+            <h1 class="text-3xl font-semibold text-[#333]">บันทึกสุขภาพ</h1>
+          </div>
+
+          ${Screens.healthMainSummary()}
+
+          <div class="space-y-4">
+            <button onclick="setHealthView('week')" class="w-full bg-[#4a90e2] text-white rounded-3xl py-6 flex items-center justify-center gap-4 shadow-lg active:scale-95">
+              📅 <span class="text-2xl font-semibold">ดูข้อมูล 7 วันที่ผ่านมา</span>
+            </button>
+            <button onclick="setHealthView('month')" class="w-full bg-white text-[#333] border-2 border-[#e0e0e0] rounded-3xl py-6 flex items-center justify-center gap-4 shadow-lg active:scale-95">
+              📊 <span class="text-2xl font-semibold">ดูข้อมูล 30 วันที่ผ่านมา</span>
+            </button>
+          </div>
+
+          <div class="mt-6 bg-[#fff3e0] border-2 border-[#ff9800] rounded-3xl p-6">
+            <p class="text-xl text-[#333] text-center">🚨 หากมีอาการผิดปกติ กรุณาติดต่อแพทย์ทันที</p>
+          </div>
+        </div>
+      `,
+
+      healthMainSummary: () => {
+        const today = new Date().toISOString().split('T')[0];
+        const todayExercise = (appState.exerciseRecords || []).find(r => r.date === today && r.completed) || null;
+        const weeklyCount = getWeeklyExerciseCount(appState.exerciseRecords);
+        const currentFatigue = todayExercise?.fatigueLevel || getAverageFatigue(appState.exerciseRecords);
+        return `
+          ${todayExercise ? `
+            <div class="bg-[#81c784] text-white rounded-3xl p-6 shadow-lg mb-6">
+              <div class="flex items-center gap-4 mb-4">
+                <div class="w-12 h-12 bg-white/20 rounded-full flex items-center justify-center">✅</div>
+                <div>
+                  <h2 class="text-2xl font-semibold">ออกกำลังกายวันนี้เรียบร้อย!</h2>
+                  <p class="text-lg opacity-90">ข้อมูลบันทึกอัตโนมัติ</p>
+                </div>
+              </div>
+              <div class="bg-white/10 rounded-2xl p-4">
+                <div class="grid grid-cols-2 gap-4 text-center">
+                  <div><p class="text-sm opacity-90">ประเภท</p><p class="text-lg font-semibold">${todayExercise.exerciseType}</p></div>
+                  <div><p class="text-sm opacity-90">ระยะเวลา</p><p class="text-lg font-semibold">${todayExercise.duration} นาที</p></div>
+                </div>
+              </div>
+            </div>
+          ` : `
+            <div class="bg-[#fff3e0] border-2 border-[#ffb74d] rounded-3xl p-6 shadow-lg mb-6">
+              <div class="flex items-center gap-4 mb-4">
+                <div class="w-12 h-12 bg-[#ffb74d] rounded-full flex items-center justify-center">⏰</div>
+                <div>
+                  <h2 class="text-2xl font-semibold text-[#333]">ยังไม่ได้ออกกำลังกายวันนี้</h2>
+                  <p class="text-lg text-[#666]">เมื่อออกกำลังกายแล้ว ข้อมูลจะบันทึกอัตโนมัติ</p>
+                </div>
+              </div>
+              <button onclick="goto('exercise')" class="w-full bg-[#ffb74d] text-white rounded-2xl py-4 text-xl font-semibold shadow-lg active:scale-95 text-center">เริ่มออกกำลังกาย</button>
+            </div>
+          `}
+
+          <div class="bg-white rounded-3xl p-6 shadow-lg mb-6">
+            <h2 class="text-2xl font-semibold text-[#333] mb-4">สุขภาพในวันนี้</h2>
+            <div class="space-y-4">
+              <div class="flex items-center gap-4 p-4 bg-[#f8f9fa] rounded-2xl">
+                <div class="w-12 h-12 rounded-full flex items-center justify-center" style="background-color:#ff9800">😴</div>
+                <div class="flex-1">
+                  <p class="text-lg text-[#666]">ค่าความเหนื่อย</p>
+                  <p class="text-xl font-semibold text-[#333]">${currentFatigue ? `${currentFatigue}/5` : 'ไม่มีข้อมูลล่าสุด'}</p>
+                  <p class="text-sm text-[#999]">${currentFatigue ? 'จากข้อมูลล่าสุด' : 'กรุณาออกกำลังกายเพื่อบันทึก'}</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-4 p-4 bg-[#f8f9fa] rounded-2xl">
+                <div class="w-12 h-12 rounded-full flex items-center justify-center" style="background-color:#81c784">🏃‍♀️</div>
+                <div class="flex-1">
+                  <p class="text-lg text-[#666]">ออกกำลังกายสัปดาห์นี้</p>
+                  <p class="text-xl font-semibold text-[#333]">${weeklyCount} วัน</p>
+                  <p class="text-sm text-[#999]">เป้าหมาย 3-5 วัน/สัปดาห์</p>
+                </div>
+              </div>
+            </div>
+            <div class="mt-4 p-4 bg-[#f0f8ff] rounded-2xl">
+              <p class="text-lg font-semibold text-[#4a90e2] text-center">${getExerciseRecommendation(currentFatigue || 3)}</p>
+            </div>
+          </div>
+        `;
+      },
+
+      healthWeek: async () => {
+        let records = appState.exerciseRecords;
+        if (appState.userMode === 'family' && appState.profile?.linkedElderlyUid) {
+          const elderUid = appState.profile.linkedElderlyUid;
+          const snap = await get(ref(db, pathExercise(elderUid)));
+          records = snap.exists() ? Object.values(snap.val()) : [];
+        }
+        const daysTH = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
+        const data = [];
+        for (let i = 6; i >= 0; i--) {
+          const d = new Date();
+          d.setDate(d.getDate() - i);
+          const iso = d.toISOString().split('T')[0];
+          const rec = (records || []).find(r => r.date === iso && r.completed);
+          data.push({ day: daysTH[d.getDay()], fatigue: rec?.fatigueLevel || null, exercise: !!rec, duration: rec?.duration || null });
+        }
+        return `
+          <div class="min-h-screen bg-[#f0f8ff] p-6 flex flex-col">
+            <div class="flex items-center gap-4 mb-8 pt-8">
+              <button onclick="setHealthView('main')" class="w-12 h-12 bg-white rounded-full flex items-center justify-center shadow-lg">⬅️</button>
+              <h1 class="text-3xl font-semibold text-[#333]">สุขภาพ 7 วันที่ผ่านมา</h1>
+            </div>
+
+            <div class="space-y-4">
+              ${data.map(day => `
+                <div class="bg-white rounded-3xl p-6 shadow-lg">
+                  <div class="flex items-center justify-between mb-4">
+                    <h3 class="text-2xl font-semibold text-[#333]">${day.day}</h3>
+                    ${day.exercise ? `<div class="w-8 h-8 bg-[#81c784] rounded-full flex items-center justify-center"><span class="text-white text-sm font-bold">✓</span></div>` : ''}
+                  </div>
+                  <div class="grid grid-cols-2 gap-4">
+                    <div class="text-center">
+                      <p class="text-lg text-[#666]">ค่าความเหนื่อย</p>
+                      ${day.fatigue ? `
+                        <p class="text-xl font-semibold text-[#333]">${day.fatigue}/5</p>
+                        <div class="w-4 h-4 rounded-full mx-auto mt-1 ${day.fatigue <= 2 ? 'bg-[#81c784]' : day.fatigue <= 3 ? 'bg-[#ff9800]' : 'bg-[#ef5350]'}"></div>
+                      ` : `
+                        <p class="text-xl font-semibold text-[#999]">-</p>
+                        <div class="w-4 h-4 rounded-full mx-auto mt-1 bg-[#e0e0e0]"></div>
+                      `}
+                    </div>
+                    <div class="text-center">
+                      <p class="text-lg text-[#666]">ออกกำลังกาย</p>
+                      ${day.exercise ? `<p class="text-xl font-semibold text-[#333]">ออก</p><p class="text-sm text-[#666]">${day.duration} นาที</p>` : `<p class="text-xl font-semibold text-[#333]">ไม่ออก</p>`}
+                      <div class="w-4 h-4 rounded-full mx-auto mt-1 ${day.exercise ? 'bg-[#81c784]' : 'bg-[#e0e0e0]'}"></div>
+                    </div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      },
+
+      healthMonth: async () => {
+        let records = appState.exerciseRecords;
+        if (appState.userMode === 'family' && appState.profile?.linkedElderlyUid) {
+          const elderUid = appState.profile.linkedElderlyUid;
+          const snap = await get(ref(db, pathExercise(elderUid)));
+          records = snap.exists() ? Object.values(snap.val()) : [];
+        }
+        const now = new Date();
+        const weeks = [];
+        for (let w = 3; w >= 0; w--) {
+          const start = new Date(now); start.setDate(now.getDate() - (w * 7) - 6);
+          const end = new Date(now); end.setDate(now.getDate() - (w * 7));
+          const weekRecords = (records || []).filter(r => {
+            const d = new Date(r.date);
+            return d >= start && d <= end && r.completed;
+          });
+          const avg = weekRecords.length ? (weekRecords.reduce((s, r) => s + (r.fatigueLevel || 0), 0) / weekRecords.length) : 0;
+          weeks.push({ week: `สัปดาห์ที่ ${4 - w}`, avgFatigue: avg ? Math.round(avg * 10) / 10 : 0, exerciseDays: weekRecords.length });
+        }
+        const today = new Date().toISOString().split('T')[0];
+        const todayRec = (records || []).find(r => r.date === today && r.completed);
+        const currentFatigue = todayRec?.fatigueLevel || getAverageFatigue(records);
+
+        return `
+          <div class="min-h-screen bg-[#f0f8ff] p-6 flex flex-col">
+            <div class="flex items-center gap-4 mb-8 pt-8">
+              <button onclick="setHealthView('main')" class="w-12 h-12 bg-white rounded-full flex items-center justify-center shadow-lg">⬅️</button>
+              <h1 class="text-3xl font-semibold text-[#333]">สุขภาพ 30 วันที่ผ่านมา</h1>
+            </div>
+
+            <div class="bg-white rounded-3xl p-6 shadow-lg mb-6">
+              <h2 class="text-2xl font-semibold text-[#333] mb-4 text-center">สรุปภาพรวม 30 วัน</h2>
+              <div class="grid grid-cols-1 gap-4">
+                <div class="text-center p-4 bg-[#fff3e0] rounded-2xl">
+                  <p class="text-lg text-[#666]">ค่าความเหนื่อยเฉลี่ย</p>
+                  ${currentFatigue ? `<p class="text-3xl font-semibold text-[#ff9800]">${currentFatigue}/5</p>` : `<p class="text-xl font-semibold text-[#999]">ไม่มีข้อมูล</p>`}
+                </div>
+                <div class="text-center p-4 bg-[#e8f5e8] rounded-2xl">
+                  <p class="text-lg text-[#666]">การออกกำลังกาย</p>
+                  <p class="text-3xl font-semibold text-[#81c784]">${weeks.reduce((s, w) => s + w.exerciseDays, 0)} วัน</p>
+                </div>
+              </div>
+              <div class="mt-4 p-4 bg-[#f0f8ff] rounded-2xl">
+                <p class="text-lg font-semibold text-[#4a90e2] text-center">${getExerciseRecommendation(currentFatigue || 3)}</p>
+              </div>
+            </div>
+
+            <div class="space-y-4">
+              <h3 class="text-2xl font-semibold text-[#333]">รายละเอียดแต่ละสัปดาห์</h3>
+              ${weeks.map(week => `
+                <div class="bg-white rounded-3xl p-6 shadow-lg">
+                  <h4 class="text-xl font-semibold text-[#333] mb-4">${week.week}</h4>
+                  <div class="grid grid-cols-1 gap-3">
+                    <div class="flex items-center justify-between p-3 bg-[#f8f9fa] rounded-xl">
+                      <span class="text-lg text-[#666]">ค่าความเหนื่อยเฉลี่ย</span>
+                      <span class="text-lg font-semibold text-[#333]">${week.avgFatigue.toFixed(1)}/5</span>
+                    </div>
+                    <div class="flex items-center justify-between p-3 bg-[#f8f9fa] rounded-xl">
+                      <span class="text-lg text-[#666]">ออกกำลังกาย</span>
+                      <span class="text-lg font-semibold text-[#81c784]">${week.exerciseDays} วัน</span>
+                    </div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      },
+
+      healthHistory: () => {
+        const exerciseDays = (appState.exerciseRecords || []).filter(r => r.completed).length;
+        const weeklyDays = getWeeklyExerciseCount(appState.exerciseRecords);
+        const avgFatigue = getAverageFatigue(appState.exerciseRecords);
+        const thisMonth = new Date();
+        const totalMinutes = (appState.exerciseRecords || [])
+          .filter(r => {
+            const d = new Date(r.date);
+            return r.completed && d.getMonth() === thisMonth.getMonth() && d.getFullYear() === thisMonth.getFullYear();
+          })
+          .reduce((s, r) => s + (r.duration || 0), 0);
+
+        return `
+          <div class="min-h-screen bg-[#f0f8ff] flex flex-col">
+            <div class="flex-1 p-6 pb-32">
+              <div class="flex items-center gap-4 mb-8 pt-8">
+                <button onclick="goto('home')" class="w-12 h-12 bg-white rounded-full flex items-center justify-center shadow-lg">⬅️</button>
+                <h1 class="text-3xl font-semibold text-[#333]">ประวัติสุขภาพ</h1>
+              </div>
+
+              <div class="grid grid-cols-2 gap-4 mb-6">
+                <div class="bg-[#81c784] text-white rounded-2xl p-4">
+                  <div class="flex items-center gap-2 mb-2">🏃<span class="text-sm font-medium">ออกกำลังกาย</span></div>
+                  <p class="text-2xl font-bold">${weeklyDays}/7</p>
+                  <p class="text-sm opacity-90">วัน/สัปดาห์</p>
+                  <p class="text-xs opacity-75 mt-1">รวม ${exerciseDays} วัน</p>
+                </div>
+                <div class="bg-[#ff9800] text-white rounded-2xl p-4">
+                  <div class="flex items-center gap-2 mb-2">⚡<span class="text-sm font-medium">ค่าความเหนื่อยเฉลี่ย</span></div>
+                  ${avgFatigue ? `
+                    <p class="text-2xl font-bold">${avgFatigue}/5</p><p class="text-sm opacity-90">จากการออกกำลังกาย</p>
+                  ` : `
+                    <p class="text-lg font-bold">-</p><p class="text-sm opacity-90">ไม่มีข้อมูล</p>
+                  `}
+                </div>
+                <div class="bg-[#4a90e2] text-white rounded-2xl p-4">
+                  <div class="flex items-center gap-2 mb-2">📅<span class="text-sm font-medium">นาทีออกกำลังกาย</span></div>
+                  <p class="text-2xl font-bold">${totalMinutes}</p>
+                  <p class="text-sm opacity-90">นาที/เดือน</p>
+                </div>
+                <div class="bg-[#9c27b0] text-white rounded-2xl p-4">
+                  <div class="flex items-center gap-2 mb-2">📈<span class="text-sm font-medium">สุขภาพโดยรวม</span></div>
+                  <p class="text-2xl font-bold">
+                    ${weeklyDays >= 5 ? 'ดีเยี่ยม' : weeklyDays >= 3 ? 'ดี' : weeklyDays >= 1 ? 'ปานกลาง' : 'ต้องปรับปรุง'}
+                  </p>
+                  <p class="text-sm opacity-90">จากการออกกำลังกาย</p>
+                </div>
+              </div>
+
+              <div class="space-y-4">
+                <h3 class="text-xl font-semibold text-[#333]">รายละเอียดประจำวัน</h3>
+                ${(appState.exerciseRecords || []).map(r => `
+                  <div class="bg-white rounded-2xl p-5 shadow-lg">
+                    <div class="flex items-center justify-between mb-4">
+                      <h4 class="text-lg font-semibold text-[#333]">${formatThaiDate(r.date)}</h4>
+                      <div class="flex gap-2">
+                        ${r.completed ? `<div class="w-6 h-6 bg-[#81c784] rounded-full flex items-center justify-center"><span class="text-white text-xs">✓</span></div>` : ''}
+                        ${r.fatigueLevel ? `<div class="w-6 h-6 bg-[#ff9800] rounded-full flex items-center justify-center"><span class="text-white text-xs">⚡</span></div>` : ''}
+                      </div>
+                    </div>
+                    <div class="grid grid-cols-1 gap-4 mb-4">
+                      ${r.completed ? `
+                        <div class="bg-[#e8f5e8] rounded-xl p-4">
+                          <div class="flex items-center gap-2 mb-2"><span class="text-[#81c784]">✓</span><p class="text-sm font-medium text-[#81c784]">ออกกำลังกายแล้ว</p></div>
+                          <p class="text-base font-medium text-[#333] mb-2">${r.exerciseType} เป็นเวลา ${r.duration} นาที</p>
+                          ${r.fatigueLevel ? `
+                            <div class="flex items-center gap-2">
+                              <span class="text-sm text-[#666]">ค่าความเหนื่อย:</span>
+                              <span class="text-sm font-medium text-[#333]">${r.fatigueLevel}/5</span>
+                              <span class="text-xs px-2 py-1 rounded-full ${
+                                r.fatigueLevel <= 2 ? 'bg-[#81c784] text-white' : r.fatigueLevel <= 3 ? 'bg-[#ff9800] text-white' : 'bg-[#ef5350] text-white'
+                              }">
+                                ${r.fatigueLevel <= 2 ? 'ดีมาก' : r.fatigueLevel <= 3 ? 'ปานกลาง' : 'เหนื่อยมาก'}
+                              </span>
+                            </div>
+                          ` : ''}
+                        </div>
+                      ` : `
+                        <div class="bg-[#f5f5f5] rounded-xl p-4">
+                          <div class="flex items-center gap-2"><div class="w-4 h-4 bg-[#999] rounded-full"></div><p class="text-base font-medium text-[#999]">ไม่ได้ออกกำลังกาย</p></div>
+                        </div>
+                      `}
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        `;
+      },
+
+      settings: () => {
+        const isElderly = appState.userMode === 'elderly';
+        return `
+          <div class="min-h-screen bg-[#f0f8ff] flex flex-col">
+            <div class="flex-1 p-6 pb-32">
+              <div class="flex items-center gap-4 mb-6 pt-8">
+                <button onclick="goto('home')" class="w-12 h-12 bg-white rounded-full flex items-center justify-center shadow-lg">⬅️</button>
+                <div><h1 class="text-3xl font-semibold text-[#333]">ตั้งค่า</h1><p class="text-lg text-[#666]">จัดการการใช้งาน</p></div>
+              </div>
+
+              <div class="bg-white rounded-2xl p-6 shadow-lg mb-6">
+                <h2 class="text-2xl font-semibold text-[#333] mb-4">บัญชีผู้ใช้</h2>
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-4">
+                    <div class="w-12 h-12 ${isElderly ? 'bg-[#81c784]' : 'bg-[#ff9800]'} rounded-full flex items-center justify-center">
+                      <span class="text-2xl">${isElderly ? '👴' : '👨‍👩‍👧‍👦'}</span>
+                    </div>
+                    <div>
+                      <h3 class="text-xl font-semibold text-[#333]">${appState.profile?.name || ''}</h3>
+                      <p class="text-lg text-[#666]">${appState.profile?.phone || ''}</p>
+                    </div>
+                  </div>
+                  <button onclick="goto('userSelection')" class="bg-[#4a90e2] text-white rounded-xl py-2 px-4 text-lg font-semibold active:scale-95">เปลี่ยนโหมด</button>
+                </div>
+              </div>
+
+              <div class="bg-white rounded-2xl p-6 shadow-lg mb-6">
+                <h2 class="text-2xl font-semibold text-[#333] mb-4">การแจ้งเตือน</h2>
+                <div class="space-y-4">
+                  ${isElderly ? `
+                    <div class="flex items-center justify-between">
+                      <div class="flex items-center gap-3">
+                        <span class="text-2xl">🏃</span>
+                        <div>
+                          <p class="text-lg font-semibold text-[#333]">เตือนให้ออกกำลังกาย</p>
+                          <p class="text-sm text-[#666]">แจ้งเตือนเมื่อถึงเวลา</p>
+                        </div>
+                      </div>
+                      <label class="relative inline-flex items-center cursor-pointer">
+                        <input type="checkbox" ${appState.notificationSettings.elderlyExerciseReminder ? 'checked' : ''} onchange="toggleElderlyExerciseReminder(this.checked)" class="sr-only peer">
+                        <div class="w-11 h-6 bg-gray-200 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+                      </label>
+                    </div>
+                  ` : `
+                    <div class="flex items-center justify-between">
+                      <div class="flex items-center gap-3">
+                        <span class="text-2xl">✅</span>
+                        <div>
+                          <p class="text-lg font-semibold text-[#333]">แจ้งเตือนว่าคุณพ่อออกกำลังกายแล้ว</p>
+                          <p class="text-sm text-[#666]">เมื่อผู้สูงอายุทำกิจกรรมเสร็จ</p>
+                        </div>
+                      </div>
+                      <label class="relative inline-flex items-center cursor-pointer">
+                        <input type="checkbox" ${appState.notificationSettings.familyNotifyOnElderlyDone ? 'checked' : ''} onchange="toggleFamilyNotifyOnDone(this.checked)" class="sr-only peer">
+                        <div class="w-11 h-6 bg-gray-200 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+                      </label>
+                    </div>
+                  `}
+                </div>
+              </div>
+
+              <div class="space-y-4">
+                <button onclick="goto('help')" class="w-full bg-white rounded-2xl p-6 shadow-lg border-2 border-[#e0e0e0] active:scale-95">
+                  <div class="flex items-center gap-4"><span class="text-3xl">❓</span><div class="text-left"><h3 class="text-xl font-semibold text-[#333]">ช่วยเหลือ</h3><p class="text-lg text-[#666]">คู่มือการใช้งานและติดต่อ</p></div></div>
+                </button>
+                <button onclick="doLogout()" class="w-full bg-[#ef5350] text-white rounded-2xl p-4 text-lg font-semibold shadow-lg active:scale-95">ออกจากระบบ</button>
+              </div>
+            </div>
+            ${renderBottomNavigation('settings')}
+          </div>
+        `;
+      },
+
+      help: () => {
+        const isElderly = appState.userMode === 'elderly';
+        return `
+          <div class="min-h-screen bg-[#f0f8ff] flex flex-col">
+            <div class="flex-1 p-6 pb-32">
+              <div class="flex items-center gap-4 mb-8 pt-8">
+                <button onclick="goto('home')" class="w-12 h-12 bg-white rounded-full flex items-center justify-center shadow-lg">⬅️</button>
+                <h1 class="${isElderly ? 'text-4xl' : 'text-3xl'} font-semibold text-[#333]">ช่วยเหลือ</h1>
+              </div>
+
+              <div class="bg-white rounded-3xl p-6 shadow-lg mb-6">
+                <div class="text-center">
+                  <div class="w-16 h-16 bg-[#4a90e2] rounded-full flex items-center justify-center mx-auto mb-4">🤝</div>
+                  <h2 class="${isElderly ? 'text-3xl' : 'text-2xl'} font-semibold text-[#333] mb-3">${isElderly ? 'เราพร้อมช่วยเหลือคุณ' : 'ศูนย์ช่วยเหลือ'}</h2>
+                  <p class="${isElderly ? 'text-xl' : 'text-lg'} text-[#666] leading-relaxed">${isElderly ? 'หากมีปัญหาการใช้งาน ติดต่อเราได้ตลอดเวลา' : 'คำแนะนำและการสนับสนุนสำหรับการดูแลผู้สูงอายุ'}</p>
+                </div>
+              </div>
+
+              <div class="bg-white rounded-3xl p-6 shadow-lg mb-6">
+                <h3 class="text-2xl font-semibold text-[#333] mb-4">คู่มือการใช้งาน</h3>
+                <div class="space-y-3">
+                  <div class="p-4 bg-[#f8f9fa] rounded-2xl"><p class="font-semibold text-[#333] mb-1">เริ่มต้นใช้งาน</p><p class="text-[#666]">1) สมัครด้วยเบอร์โทรและ OTP 2) เลือกโหมด 3) เพิ่มเพื่อนด้วยเบอร์</p></div>
+                  <div class="p-4 bg-[#f8f9fa] rounded-2xl"><p class="font-semibold text-[#333] mb-1">บันทึกสุขภาพ</p><p class="text-[#666]">ออกกำลังกายและเลือกระดับความเหนื่อย ระบบจะบันทึกให้อัตโนมัติ</p></div>
+                  <div class="p-4 bg-[#f8f9fa] rounded-2xl"><p class="font-semibold text-[#333] mb-1">แชทครอบครัว</p><p class="text-[#666]">เพิ่มเพื่อนด้วยเบอร์โทร แล้วเริ่มแชทได้ทันที</p></div>
+                  <div class="p-4 bg-[#f8f9fa] rounded-2xl"><p class="font-semibold text-[#333] mb-1">แจ้งเตือน</p><p class="text-[#666]">ผู้สูงอายุ: เตือนออกกำลังกาย ลูกหลาน: แจ้งเมื่อผู้สูงอายุออกกำลังกายแล้ว</p></div>
+                </div>
+
+                <h3 class="text-xl font-semibold text-[#333] mt-6 mb-3">ปัญหาที่พบบ่อย</h3>
+                <div class="space-y-3">
+                  <details class="bg-[#f8f9fa] rounded-2xl p-4"><summary class="font-semibold text-[#333] cursor-pointer">ไม่ได้รับ OTP</summary><p class="text-[#666] mt-2">ตรวจสอบสัญญาณมือถือ และลองใหม่อีกครั้งใน 1 นาที</p></details>
+                  <details class="bg-[#f8f9fa] rounded-2xl p-4"><summary class="font-semibold text-[#333] cursor-pointer">เพิ่มเพื่อนไม่ได้</summary><p class="text-[#666] mt-2">ตรวจสอบว่าอีกฝ่ายสมัครแล้ว และใช้เบอร์ให้ถูกต้อง (+66)</p></details>
+                  <details class="bg-[#f8f9fa] rounded-2xl p-4"><summary class="font-semibold text-[#333] cursor-pointer">ข้อมูลสุขภาพไม่ขึ้น</summary><p class="text-[#666] mt-2">ตรวจสอบอินเทอร์เน็ต และลองออกจากระบบเข้าใหม่</p></details>
+                </div>
+              </div>
+
+              <div class="bg-white rounded-3xl p-6 shadow-lg">
+                <h3 class="text-2xl font-semibold text-[#333] mb-4">ติดต่อฝ่ายสนับสนุน</h3>
+                <div id="supportChat" class="space-y-3 max-h-72 overflow-y-auto mb-3 p-3 bg-[#f8f9fa] rounded-2xl border border-gray-200">
+                  <div class="flex justify-start"><div class="max-w-[80%] px-4 py-2 rounded-2xl bg-white border border-gray-100"><p class="text-sm text-[#333]">สวัสดีค่ะ ยินดีช่วยเหลือค่ะ พิมพ์คำถามของคุณได้เลย</p></div></div>
+                </div>
+                <div class="flex items-center gap-2">
+                  <input id="supportInput" type="text" class="flex-1 px-4 py-3 text-base bg-[#f8f9fa] rounded-xl border border-gray-200 focus:border-[#4a90e2] outline-none" placeholder="พิมพ์ข้อความ..." />
+                  <button onclick="sendSupportMessage()" class="px-4 py-3 bg-[#4a90e2] text-white rounded-xl">ส่ง</button>
+                </div>
+              </div>
+            </div>
+            ${renderBottomNavigation('help')}
+          </div>
+        `;
+      }
+    };
+
+    function renderBottomNavigation(current) {
+      const isElderly = appState.userMode === 'elderly';
+      const buttonSize = isElderly ? 'w-16 h-16' : 'w-12 h-12';
+      const textSize = isElderly ? 'text-xl' : 'text-base';
+      const padding = isElderly ? 'p-6' : 'p-4';
+      return `
+        <div class="fixed bottom-0 left-0 right-0 bg-white border-t-2 border-[#e0e0e0] shadow-lg z-50 ${padding}">
+          <div class="max-w-md mx-auto flex justify-around">
+            <button onclick="goto('home')" class="flex flex-col items-center gap-2">
+              <div class="${buttonSize} rounded-full flex items-center justify-center ${current==='home' ? 'bg-[#4a90e2] text-white' : 'bg-[#f0f0f0] text-[#666]'}">🏠</div>
+              <span class="${textSize} font-semibold ${current==='home' ? 'text-[#4a90e2]' : 'text-[#666]'}">หน้าหลัก</span>
+            </button>
+            <button onclick="goto('settings')" class="flex flex-col items-center gap-2">
+              <div class="${buttonSize} rounded-full flex items-center justify-center ${current==='settings' ? 'bg-[#4a90e2] text-white' : 'bg-[#f0f0f0] text-[#666]'}">⚙️</div>
+              <span class="${textSize} font-semibold ${current==='settings' ? 'text-[#4a90e2]' : 'text-[#666]'}">ตั้งค่า</span>
+            </button>
+            <button onclick="goto('help')" class="flex flex-col items-center gap-2">
+              <div class="${buttonSize} rounded-full flex items-center justify-center ${current==='help' ? 'bg-[#4a90e2] text-white' : 'bg-[#f0f0f0] text-[#666]'}">❓</div>
+              <span class="${textSize} font-semibold ${current==='help' ? 'text-[#4a90e2]' : 'text-[#666]'}">ช่วยเหลือ</span>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderNotificationModal() {
+      if (!appState.showNotification) return '';
+      const isElderly = appState.userMode === 'elderly';
+      let title = 'ถึงเวลาออกกำลังกาย';
+      let message = 'พร้อมดูแลสุขภาพกันแล้วหรือยัง?';
+      let subtitle = 'การออกกำลังกายง่ายๆ บนเก้าอี้';
+      let startText = 'เริ่มเลย';
+      let laterText = 'ปิด';
+
+      if (appState.notificationType === 'elderDone') {
+        title = 'แจ้งเตือนการดูแลสุขภาพ';
+        message = 'ผู้สูงอายุได้ออกกำลังกายแล้ว';
+        subtitle = 'ดูรายละเอียดในบันทึกสุขภาพ';
+        startText = 'รับทราบแล้ว';
+      }
+
+      return `
+        <div class="fixed inset-0 bg-black/50 flex items-center justify-center p-4 sm:p-6 z-50">
+          <div class="bg-white rounded-3xl p-6 sm:p-8 max-w-sm sm:max-w-md w-full mx-4 shadow-2xl animate-in max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between mb-4 sm:mb-6">
+              <div class="w-12 h-12 sm:w-16 sm:h-16 bg-[#81c784] rounded-full flex items-center justify-center">⏱️</div>
+              <button onclick="closeNotification()" class="min-touch-target w-8 h-8 bg-[#e0e0e0] rounded-full flex items-center justify-center">✕</button>
+            </div>
+            <div class="text-center mb-6 sm:mb-8">
+              <h2 class="font-semibold text-[#333] mb-3 sm:mb-4 leading-tight ${isElderly ? 'text-2xl sm:text-3xl' : 'text-xl sm:text-2xl'}">${title}</h2>
+              <p class="text-[#666] leading-relaxed ${isElderly ? 'text-lg sm:text-xl' : 'text-base sm:text-lg'}">${message}</p>
+            </div>
+            <div class="text-center mb-6 sm:mb-8">
+              <p class="text-[#666] leading-snug ${isElderly ? 'text-base sm:text-lg' : 'text-sm sm:text-base'}">${subtitle}</p>
+            </div>
+            <div class="space-y-3 sm:space-y-4">
+              <button onclick="${appState.notificationType==='exercise' ? 'startNotification()' : 'closeNotification()'}" class="w-full bg-[#81c784] text-white rounded-3xl font-semibold shadow-lg min-touch-target text-center ${isElderly ? 'py-5 sm:py-6 text-xl sm:text-2xl' : 'py-4 text-lg'}">${startText}</button>
+              <button onclick="closeNotification()" class="w-full bg-white text-[#333] border-2 border-[#e0e0e0] rounded-3xl font-semibold shadow-lg min-touch-target text-center ${isElderly ? 'py-5 sm:py-6 text-xl sm:text-2xl' : 'py-4 text-lg'}">${laterText}</button>
+            </div>
+            <div class="mt-4 sm:mt-6 text-center">
+              <p class="text-[#666] ${isElderly ? 'text-base sm:text-lg' : 'text-sm sm:text-base'}">${isElderly ? '💪 ทำได้แน่นอน!' : '❤️ ช่วยดูแลสุขภาพพ่อแม่ด้วยกัน'}</p>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // Support auto-reply
+    function sendSupportMessage() {
+      const input = document.getElementById('supportInput');
+      const text = input?.value?.trim();
+      if (!text) return;
+      const box = document.getElementById('supportChat');
+      const me = document.createElement('div');
+      me.className = 'flex justify-end';
+      me.innerHTML = `<div class="max-w-[80%] px-4 py-2 rounded-2xl bg-[#4a90e2] text-white rounded-br-sm"><p class="text-sm">${text}</p></div>`;
+      box.appendChild(me);
+      input.value = '';
+      box.scrollTop = box.scrollHeight;
+
+      setTimeout(() => {
+        const bot = document.createElement('div');
+        bot.className = 'flex justify-start';
+        bot.innerHTML = `<div class="max-w-[80%] px-4 py-2 rounded-2xl bg-white border border-gray-100"><p class="text-sm text-[#333]">ขอบคุณที่ติดต่อเรา เราจะติดต่อกลับโดยเร็วที่สุดค่ะ</p></div>`;
+        box.appendChild(bot);
+        box.scrollTop = box.scrollHeight;
+      }, 600);
+    }
+
+    // Async render helper
+    async function renderAsync(builder) {
+      const container = document.getElementById('screen-container');
+      container.innerHTML = await builder();
+      if (appState.showNotification) container.innerHTML += renderNotificationModal();
+    }
+
+    function render() {
+      const container = document.getElementById('screen-container');
+      let html = '';
+      switch (appState.screen) {
+        case 'login': html = Screens.login(); break;
+        case 'verifyOtp': html = Screens.verifyOtp(); break;
+        case 'userSelection': html = Screens.userSelection(); break;
+        case 'home': html = Screens.home(); break;
+        case 'exercise': html = Screens.exercise(); break;
+        case 'exerciseSession': html = Screens.exerciseSession(); break;
+        case 'fatigueRating': html = Screens.fatigueRating(); break;
+        case 'family': html = Screens.family(); break;
+        case 'individualChat': html = Screens.individualChat(); break;
+        case 'groupChat': html = Screens.groupChat(); break;
+        case 'health': html = Screens.health(); break;
+        case 'healthHistory': html = Screens.healthHistory(); break;
+        case 'settings': html = Screens.settings(); break;
+        case 'help': html = Screens.help(); break;
+        default: html = Screens.home();
+      }
+      container.innerHTML = html;
+      if (appState.showNotification) container.innerHTML += renderNotificationModal();
+    }
+
+    // Expose to window
+    window.requestOTP = requestOTP;
+    window.verifyOTP = verifyOTP;
+    window.goto = goto;
+    window.setMode = setMode;
+    window.setHealthView = setHealthView;
+    window.startExercise = startExercise;
+    window.toggleExercise = toggleExercise;
+    window.stopEarly = stopEarly;
+    window.resetExercise = resetExercise;
+    window.selectFatigue = selectFatigue;
+    window.openIndividualChat = openIndividualChat;
+    window.sendMessageTo = sendMessageTo;
+    window.openGroupChat = openGroupChat;
+    window.sendGroupMessage = sendGroupMessage;
+    window.addFriendByPhone = addFriendByPhone;
+    window.toggleElderlyExerciseReminder = toggleElderlyExerciseReminder;
+    window.toggleFamilyNotifyOnDone = toggleFamilyNotifyOnDone;
+    window.sendSupportMessage = sendSupportMessage;
+    window.doLogout = doLogout;
+    window.startNotification = startNotification;
+    window.closeNotification = closeNotification;
+  </script>
+</body>
+</html>
